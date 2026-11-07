@@ -523,6 +523,7 @@ const maxInv=x.sales.reduce((m,s)=>Math.max(m,Number(s.invoiceNo)||0),1000);x.ne
 }catch{return {products:[],sales:[],payments:[],supplierDebts:[],supplierPayments:[],purchases:[],expenses:[],users:[{id:2,username:'employee',password:'1234',displayName:'موظف',perms:['sales','debts','payments']}],nextInvoice:1001}}
 }
     async function checkServerData(){try{const r=await fetch('https://ali-cosmetics-production.up.railway.app/api/data',{method:'GET',cache:'no-store'});if(!r.ok)throw new Error('Server error');const x=await r.json();console.log('Server data check:',x?{products:x.products?.length||0,sales:x.sales?.length||0,purchases:x.purchases?.length||0}:null)}catch(e){console.error('Server data check failed:',e)}}
+    function checkLocalData(){console.log('Local data check:',{products:d.products?.length||0,sales:d.sales?.length||0,purchases:d.purchases?.length||0,payments:d.payments?.length||0});}
 function save(){localStorage.setItem(KEY,JSON.stringify(d));try{const bk=JSON.parse(localStorage.getItem(KEY+'_snapshots')||'[]');bk.unshift({at:new Date().toISOString(),data:d});localStorage.setItem(KEY+'_snapshots',JSON.stringify(bk.slice(0,10)))}catch{}render()}
     function addExpense(){
 
