@@ -42,7 +42,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, JSON.stringify({ ok: true, app: 'Ali Cosmetics' }), 'application/json; charset=utf-8');
   }
 if (url.pathname === '/api/data' && req.method === 'GET') { const data = await getAppData(); return send(res, 200, JSON.stringify(data || {}), 'application/json; charset=utf-8'); }
-  if (url.pathname === '/api/data' && req.method === 'POST') { const data = await readJson(req); await saveAppData(data); return send(res, 200, JSON.stringify({ok:true}), 'application/json; charset=utf-8'); }
+if (url.pathname === '/api/data' && req.method === 'POST') { return send(res, 403, 'Sync temporarily disabled'); }
   let pathname;
   try { pathname = decodeURIComponent(url.pathname); }
   catch { return send(res, 400, 'Bad request'); }
