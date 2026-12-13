@@ -41,7 +41,7 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === '/health') {
     return send(res, 200, JSON.stringify({ ok: true, app: 'Ali Cosmetics' }), 'application/json; charset=utf-8');
   }
-if (url.pathname === '/api/data' && req.method === 'GET') { const data = await getAppData(); return send(res, 200, JSON.stringify(data || {}), 'application/json; charset=utf-8'); }
+if (url.pathname === '/api/data' && req.method === 'GET') { return send(res, 403, 'Sync temporarily disabled'); }
 if (url.pathname === '/api/data' && req.method === 'POST') { return send(res, 403, 'Sync temporarily disabled'); }
   let pathname;
   try { pathname = decodeURIComponent(url.pathname); }
