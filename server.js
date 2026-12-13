@@ -30,14 +30,20 @@ function send(res, status, body, type = 'text/plain; charset=utf-8') {
     'Content-Type': type,
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'SAMEORIGIN',
-    'Referrer-Policy': 'same-origin'
+'Referrer-Policy': 'same-origin',
+
+'Access-Control-Allow-Origin': 'https://ali-cosmetics.com',
+
+'Access-Control-Allow-Headers': 'Content-Type, X-Sync-Secret',
+
+'Access-Control-Allow-Methods': 'GET, POST, OPTIONS'
   });
   res.end(body);
 }
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-
+if (req.method === 'OPTIONS') return send(res, 204, '');
   if (url.pathname === '/health') {
     return send(res, 200, JSON.stringify({ ok: true, app: 'Ali Cosmetics' }), 'application/json; charset=utf-8');
   }
