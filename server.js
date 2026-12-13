@@ -42,7 +42,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, JSON.stringify({ ok: true, app: 'Ali Cosmetics' }), 'application/json; charset=utf-8');
   }
 if (url.pathname === '/api/data' && req.method === 'GET') { if (!process.env.SYNC_SECRET || req.headers['x-sync-secret'] !== process.env.SYNC_SECRET) return send(res, 403, 'Forbidden'); const data = await getAppData(); return send(res, 200, JSON.stringify(data || {}), 'application/json; charset=utf-8'); }
-if (url.pathname === '/api/data' && req.method === 'POST') { if (!process.env.SYNC_SECRET || req.headers['x-sync-secret'] !== process.env.SYNC_SECRET) return send(res, 403, 'Forbidden'); return send(res, 403, 'Upload not enabled yet'); }
+if (url.pathname === '/api/data' && req.method === 'POST') { if (!process.env.SYNC_SECRET || req.headers['x-sync-secret'] !== process.env.SYNC_SECRET) return send(res, 403, 'Forbidden'); const current = await getAppData(); if (current && Object.keys(current).length) return send(res, 409, 'Cloud data already exists'); const data = await readJson(req); if (!data || !Array.isArray(data.products) || !Array.isArray(data.sales) || !data.products.length || !data.sales.length) return send(res, 400, 'Invalid or empty store data'); await saveAppData(data); return send(res, 200, JSON.stringify({ok:true,products:data.products.length,sales:data.sales.length}), 'application/json; charset=utf-8'); }
   let pathname;
   try { pathname = decodeURIComponent(url.pathname); }
   catch { return send(res, 400, 'Bad request'); }
