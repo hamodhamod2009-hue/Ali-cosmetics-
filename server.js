@@ -41,8 +41,8 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === '/health') {
     return send(res, 200, JSON.stringify({ ok: true, app: 'Ali Cosmetics' }), 'application/json; charset=utf-8');
   }
-if (url.pathname === '/api/data' && req.method === 'GET') { return send(res, 403, 'Sync temporarily disabled'); }
-if (url.pathname === '/api/data' && req.method === 'POST') { return send(res, 403, 'Sync temporarily disabled'); }
+if (url.pathname === '/api/data' && req.method === 'GET') { if (!process.env.SYNC_SECRET || req.headers['x-sync-secret'] !== process.env.SYNC_SECRET) return send(res, 403, 'Forbidden'); const data = await getAppData(); return send(res, 200, JSON.stringify(data || {}), 'application/json; charset=utf-8'); }
+if (url.pathname === '/api/data' && req.method === 'POST') { if (!process.env.SYNC_SECRET || req.headers['x-sync-secret'] !== process.env.SYNC_SECRET) return send(res, 403, 'Forbidden'); return send(res, 403, 'Upload not enabled yet'); }
   let pathname;
   try { pathname = decodeURIComponent(url.pathname); }
   catch { return send(res, 400, 'Bad request'); }
