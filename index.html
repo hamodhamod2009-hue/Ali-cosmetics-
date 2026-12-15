@@ -541,7 +541,7 @@ const {data:cloud,revision}=await r.json();
     const labels={products:'المنتجات',sales:'الفواتير',purchases:'المشتريات',payments:'دفعات الزبائن',supplierDebts:'حسابات التجار',supplierPayments:'دفعات التجار',expenses:'المصاريف',users:'المستخدمون'};
     const lines=keys.map(k=>labels[k]+': الآيباد '+(a[k]??'غير موجود')+' | السحابة '+(b[k]??'غير موجود')+(a[k]===b[k]?' ✓':' ⚠'));
     const identicalCounts=keys.every(k=>a[k]===b[k]);
-    el.textContent='مقارنة عدد السجلات (قراءة فقط):\n'+lines.join('\n')+'\n\n'+(identicalCounts?'الأعداد متطابقة، لكن هذا لا يثبت تطابق المحتوى.':'الأعداد مختلفة؛ لا تفعّل المزامنة أو الرفع بعد.')+'\nلم تُرسل أو تُعدّل أي بيانات.';
+const norm=v=>Array.isArray(v)?v.map(norm):v!==null&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,norm(v[k])])):v;const diff=[...new Set([...Object.keys(local),...Object.keys(cloud)])].filter(k=>JSON.stringify(norm(local[k]))!==JSON.stringify(norm(cloud[k])));el.textContent=lines.join('\n')+'\n\n'+(diff.length?'المحتوى مختلف في: '+diff.join(', '):'✓ المحتوى متطابق بالكامل')+'\nلم يتم تعديل أي بيانات.';
   }catch(e){el.textContent=e.message+'\nلم تُرسل أو تُعدّل أي بيانات.';}
 }
 function save(){localStorage.setItem(KEY,JSON.stringify(d));try{const bk=JSON.parse(localStorage.getItem(KEY+'_snapshots')||'[]');bk.unshift({at:new Date().toISOString(),data:d});localStorage.setItem(KEY+'_snapshots',JSON.stringify(bk.slice(0,10)))}catch{}render()}
