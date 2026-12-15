@@ -49,6 +49,25 @@ if (req.method === 'OPTIONS') return send(res, 204, '');
   }
 if (url.pathname === '/api/data' && req.method === 'GET') { if (!process.env.SYNC_SECRET || req.headers['x-sync-secret'] !== process.env.SYNC_SECRET) return send(res, 403, 'Forbidden'); const data = await getAppData(); return send(res, 200, JSON.stringify(data || {}), 'application/json; charset=utf-8'); }
 if (url.pathname === '/api/data' && req.method === 'POST') { if (!process.env.SYNC_SECRET || req.headers['x-sync-secret'] !== process.env.SYNC_SECRET) return send(res, 403, 'Forbidden'); const current = await getAppData(); if (current && Object.keys(current).length) return send(res, 409, 'Cloud data already exists'); const data = await readJson(req); if (!data || !Array.isArray(data.products) || !Array.isArray(data.sales) || !data.products.length || !data.sales.length) return send(res, 400, 'Invalid or empty store data'); await saveAppData(data); return send(res, 200, JSON.stringify({ok:true,products:data.products.length,sales:data.sales.length}), 'application/json; charset=utf-8'); }
+ if (url.pathname === '/api/sync' && req.method === 'GET') {
+
+  if (!process.env.SYNC_SECRET || req.headers['x-sync-secret'] !== process.env.SYNC_SECRET) return send(res, 403, 'Forbidden');
+
+  try {
+
+    const r = await pool.query("SELECT data, md5(data::text) AS revision FROM app_data WHERE id=1");
+
+    if (!r.rows.length) return send(res, 404, 'No cloud data');
+
+    return send(res, 200, JSON.stringify(r.rows[0]), 'application/json; charset=utf-8');
+
+  } catch (e) {
+
+    return send(res, 500, 'Sync read failed');
+
+  }
+
+}
   let pathname;
   try { pathname = decodeURIComponent(url.pathname); }
   catch { return send(res, 400, 'Bad request'); }
