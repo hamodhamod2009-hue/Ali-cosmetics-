@@ -55,7 +55,7 @@ body.employee-mode .row-actions button[onclick*="viewSaleDetails"]{display:inlin
 <button class="admin-only" onclick="tab('users',this)">المستخدمون والصلاحيات</button>
 <button onclick="location.reload()">خروج</button>
 </div>
-<div class="admin-only" style="margin:12px 0"><button type="button" onclick="sendStoreToCloud()" style="background:#2563eb;color:white;padding:12px">☁️ رفع بيانات المحل للسحابة</button></div>
+<div class="admin-only" style="margin:12px 0"><button type="button" onclick="compareCloudReadOnly()" style="background:#2563eb;color:white;padding:12px">🔎 فحص ومقارنة بيانات السحابة (بدون تعديل)</button><pre id="cloudCompareResult" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px" aria-live="polite"></pre></div>
 <section id="home">
 <div class="stats">
 <div class="card"><div class="muted">عدد المنتجات</div><div id="sp" class="stat">0</div></div>
@@ -524,6 +524,26 @@ const maxInv=x.sales.reduce((m,s)=>Math.max(m,Number(s.invoiceNo)||0),1000);x.ne
 }
     async function checkServerData(){try{const r=await fetch('https://ali-cosmetics-production.up.railway.app/api/data',{method:'GET',cache:'no-store'});if(!r.ok)throw new Error('Server error');const x=await r.json();console.log('Server data check:',x?{products:x.products?.length||0,sales:x.sales?.length||0,purchases:x.purchases?.length||0}:null)}catch(e){console.error('Server data check failed:',e)}}
     function checkLocalData(){console.log('Local data check:',{products:d.products?.length||0,sales:d.sales?.length||0,purchases:d.purchases?.length||0,payments:d.payments?.length||0});}
+async function compareCloudReadOnly(){
+  if(currentRole!=='admin')return;
+  const el=document.getElementById('cloudCompareResult');
+  const secret=prompt('أدخل رمز المزامنة لفحص السحابة فقط (لن يتم رفع أي بيانات)');
+  if(!secret)return;
+  const keys=['products','sales','purchases','payments','supplierDebts','supplierPayments','expenses','users'];
+  const local=JSON.parse(localStorage.getItem(KEY)||'{}');
+  const count=o=>Object.fromEntries(keys.map(k=>[k,Array.isArray(o?.[k])?o[k].length:null]));
+  el.textContent='جاري قراءة السحابة فقط...';
+  try{
+    const r=await fetch('https://ali-cosmetics-production.up.railway.app/api/data',{method:'GET',headers:{'X-Sync-Secret':secret},cache:'no-store'});
+    if(!r.ok)throw new Error('تعذر الفحص: HTTP '+r.status+(r.status===403?' — رمز المزامنة غير صحيح':''));
+    const cloud=await r.json();
+    const a=count(local),b=count(cloud);
+    const labels={products:'المنتجات',sales:'الفواتير',purchases:'المشتريات',payments:'دفعات الزبائن',supplierDebts:'حسابات التجار',supplierPayments:'دفعات التجار',expenses:'المصاريف',users:'المستخدمون'};
+    const lines=keys.map(k=>labels[k]+': الآيباد '+(a[k]??'غير موجود')+' | السحابة '+(b[k]??'غير موجود')+(a[k]===b[k]?' ✓':' ⚠'));
+    const identicalCounts=keys.every(k=>a[k]===b[k]);
+    el.textContent='مقارنة عدد السجلات (قراءة فقط):\n'+lines.join('\n')+'\n\n'+(identicalCounts?'الأعداد متطابقة، لكن هذا لا يثبت تطابق المحتوى.':'الأعداد مختلفة؛ لا تفعّل المزامنة أو الرفع بعد.')+'\nلم تُرسل أو تُعدّل أي بيانات.';
+  }catch(e){el.textContent=e.message+'\nلم تُرسل أو تُعدّل أي بيانات.';}
+}
 function save(){localStorage.setItem(KEY,JSON.stringify(d));try{const bk=JSON.parse(localStorage.getItem(KEY+'_snapshots')||'[]');bk.unshift({at:new Date().toISOString(),data:d});localStorage.setItem(KEY+'_snapshots',JSON.stringify(bk.slice(0,10)))}catch{}render()}
  async function uploadStoreOnce(){if(!confirm('رفع بيانات المحل إلى السحابة؟'))return;const x=JSON.parse(localStorage.getItem(KEY)||'{}');if(!Array.isArray(x.products)||!Array.isArray(x.sales)||!x.products.length||!x.sales.length){alert('تم إيقاف الرفع: البيانات غير مكتملة');return;}alert('البيانات المحلية جاهزة: '+x.products.length+' منتج و'+x.sales.length+' فاتورة. لم يتم إرسالها بعد.');}
     async function checkCloudBeforeUpload(){try{const r=await fetch('https://ali-cosmetics-production.up.railway.app/api/data',{headers:{'X-Sync-Secret':prompt('أدخل رمز المزامنة')||''},cache:'no-store'});alert('نتيجة فحص السحابة: '+r.status+(r.status===200?' — الاتصال ناجح':' — لم يتم السماح بالوصول'));}catch(e){alert('تعذر الاتصال بالسحابة: '+e.message)}}
