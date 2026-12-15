@@ -55,7 +55,7 @@ body.employee-mode .row-actions button[onclick*="viewSaleDetails"]{display:inlin
 <button class="admin-only" onclick="tab('users',this)">المستخدمون والصلاحيات</button>
 <button onclick="location.reload()">خروج</button>
 </div>
-<div class="admin-only" style="margin:12px 0"><button type="button" onclick="compareCloudReadOnly()" style="background:#2563eb;color:white;padding:12px">🔎 فحص ومقارنة بيانات السحابة (بدون تعديل)</button><pre id="cloudCompareResult" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px" aria-live="polite"></pre></div>
+<div class="admin-only card" style="margin:12px 0"><strong>مزامنة السحابة</strong><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button type="button" onclick="syncCheck()">فحص ومقارنة</button><button type="button" id="syncPullBtn" onclick="syncPull()" disabled>تنزيل بيانات السحابة</button><button type="button" id="syncPushBtn" onclick="syncPush()" disabled>رفع التغييرات</button></div><pre id="cloudCompareResult" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px" aria-live="polite">الحفظ المحلي مستمر. ابدأ بفحص السحابة قبل أي نقل للبيانات.</pre></div>
 <section id="home">
 <div class="stats">
 <div class="card"><div class="muted">عدد المنتجات</div><div id="sp" class="stat">0</div></div>
@@ -524,30 +524,103 @@ const maxInv=x.sales.reduce((m,s)=>Math.max(m,Number(s.invoiceNo)||0),1000);x.ne
 }
     async function checkServerData(){try{const r=await fetch('https://ali-cosmetics-production.up.railway.app/api/data',{method:'GET',cache:'no-store'});if(!r.ok)throw new Error('Server error');const x=await r.json();console.log('Server data check:',x?{products:x.products?.length||0,sales:x.sales?.length||0,purchases:x.purchases?.length||0}:null)}catch(e){console.error('Server data check failed:',e)}}
     function checkLocalData(){console.log('Local data check:',{products:d.products?.length||0,sales:d.sales?.length||0,purchases:d.purchases?.length||0,payments:d.payments?.length||0});}
-async function compareCloudReadOnly(){
-  if(currentRole!=='admin')return;
-  const el=document.getElementById('cloudCompareResult');
-  const secret=prompt('أدخل رمز المزامنة لفحص السحابة فقط (لن يتم رفع أي بيانات)');
-  if(!secret)return;
-  const keys=['products','sales','purchases','payments','supplierDebts','supplierPayments','expenses','users'];
-  const local=JSON.parse(localStorage.getItem(KEY)||'{}');
-  const count=o=>Object.fromEntries(keys.map(k=>[k,Array.isArray(o?.[k])?o[k].length:null]));
-  el.textContent='جاري قراءة السحابة فقط...';
+const syncUrl='https://ali-cosmetics-production.up.railway.app/api/sync';
+const syncKeys=['products','sales','payments','supplierDebts','supplierPayments','purchases','expenses','users'];
+const syncMetaKey=KEY+'_sync_revision_v3';
+let syncSecret='',syncReviewed=null,syncBusy=false;
+const syncCanonical=v=>v===null||typeof v!=='object'?JSON.stringify(v):Array.isArray(v)?'['+v.map(syncCanonical).join(',')+']':'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+syncCanonical(v[k])).join(',')+'}';
+const syncValid=v=>v&&syncKeys.every(k=>Array.isArray(v[k]))&&v.products.length>0&&v.sales.length>0&&syncKeys.every(k=>v[k].every(x=>x&&typeof x==='object'&&!Array.isArray(x)))&&Number.isSafeInteger(v.nextInvoice)&&v.nextInvoice>=1001;
+const syncHasRecords=v=>v&&syncKeys.some(k=>Array.isArray(v[k])&&v[k].length>0);
+const syncLocal=()=>JSON.parse(localStorage.getItem(KEY)||'null');
+const syncBase=()=>{try{return JSON.parse(localStorage.getItem(syncMetaKey)||'null')}catch{return null}};
+async function syncDigest(v){const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(syncCanonical(v)));return Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join('')}
+const syncSay=m=>{$('cloudCompareResult').textContent=m};
+function syncButtons(pull=false,push=false){$('syncPullBtn').disabled=!pull;$('syncPushBtn').disabled=!push}
+function syncAdmin(){return currentRole==='admin'&&currentUser&&currentUser.username==='admin'&&!$('app').classList.contains('hidden')}
+async function syncRequest(method,payload){
+  if(!syncSecret)throw Error('رمز المزامنة مطلوب');
+  const r=await fetch(syncUrl,{method,headers:{'X-Sync-Secret':syncSecret,...(method==='POST'?{'Content-Type':'application/json'}:{})},cache:'no-store',...(payload?{body:JSON.stringify(payload)}:{})});
+  if(!r.ok){if(r.status===403)syncSecret='';if(r.status===404)throw Error('السحابة لم ترجع بيانات. لا ترفع أو تستبدل أي شيء؛ افحص Railway أولاً.');throw Error(r.status===409?'تغيّرت بيانات السحابة؛ تم منع الرفع. افحص من جديد.':'تعذر الاتصال — HTTP '+r.status)}
+  const v=await r.json();
+  if(!v||typeof v.revision!=='string'||!/^[a-f0-9]{32}$/i.test(v.revision))throw Error('استجابة غير صالحة؛ تحقق من نشر server.js');
+  return v;
+}
+async function syncCheck(){
+  if(!syncAdmin()||syncBusy)return;
+  syncButtons();syncReviewed=null;
+  if(!syncSecret)syncSecret=prompt('أدخل رمز المزامنة الموجود في Railway (ليس كلمة مرور المدير)')||'';
+  if(!syncSecret)return;
+  syncBusy=true;syncSay('جاري الفحص... قراءة فقط.');
   try{
-const r=await fetch('https://ali-cosmetics-production.up.railway.app/api/sync',{method:'GET',headers:{'X-Sync-Secret':secret},cache:'no-store'});
-    if(!r.ok)throw new Error('تعذر الفحص: HTTP '+r.status+(r.status===403?' — رمز المزامنة غير صحيح':''));
-const {data:cloud,revision}=await r.json();
-    const a=count(local),b=count(cloud);
-    const labels={products:'المنتجات',sales:'الفواتير',purchases:'المشتريات',payments:'دفعات الزبائن',supplierDebts:'حسابات التجار',supplierPayments:'دفعات التجار',expenses:'المصاريف',users:'المستخدمون'};
-    const lines=keys.map(k=>labels[k]+': الآيباد '+(a[k]??'غير موجود')+' | السحابة '+(b[k]??'غير موجود')+(a[k]===b[k]?' ✓':' ⚠'));
-    const identicalCounts=keys.every(k=>a[k]===b[k]);
-const norm=v=>Array.isArray(v)?v.map(norm):v!==null&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,norm(v[k])])):v;const diff=[...new Set([...Object.keys(local),...Object.keys(cloud)])].filter(k=>JSON.stringify(norm(local[k]))!==JSON.stringify(norm(cloud[k])));el.textContent=lines.join('\n')+'\n\n'+(diff.length?'المحتوى مختلف في: '+diff.join(', '):'✓ المحتوى متطابق بالكامل')+'\nلم يتم تعديل أي بيانات.';
-  }catch(e){el.textContent=e.message+'\nلم تُرسل أو تُعدّل أي بيانات.';}
+    let cloud=await syncRequest('GET');
+    const local=syncLocal(),localDigest=await syncDigest(local),base=syncBase(),remote=cloud.data;
+    if(!syncValid(remote))throw Error('بيانات السحابة غير مكتملة؛ توقف.');
+    const remoteDigest=await syncDigest(remote);
+    const labels=['المنتجات','الفواتير','دفعات الزبائن','حسابات التجار','دفعات التجار','المشتريات','المصاريف','المستخدمون'];
+    const lines=syncKeys.map((k,i)=>labels[i]+': الجهاز '+(local?.[k]?.length??0)+' | السحابة '+(remote?.[k]?.length??0));
+    const same=localDigest===remoteDigest;
+    const tracked=base&&typeof base.localDigest==='string'&&typeof base.revision==='string'&&typeof base.remoteDigest==='string';
+    const localUnchanged=tracked&&base.localDigest===localDigest;
+    const remoteUnchanged=tracked&&base.revision===cloud.revision&&base.remoteDigest===remoteDigest;
+    let pull=false,push=false,msg='';
+    if(same){localStorage.setItem(syncMetaKey,JSON.stringify({revision:cloud.revision,localDigest,remoteDigest}));msg='تطابق المحتوى بالكامل. الجهاز والسحابة متزامنان.'}
+    else if(tracked&&remoteUnchanged&&syncValid(local)){push=true;msg='توجد تعديلات محلية منذ آخر تطابق موثّق. يمكن رفعها.'}
+    else if(tracked&&localUnchanged){pull=true;msg='توجد تحديثات بالسحابة، والجهاز لم يتغير. يمكن تنزيلها.'}
+    else if(!syncHasRecords(local)){pull=true;msg='الجهاز فارغ والسحابة تحتوي بيانات. يمكن تنزيلها بعد التأكيد.'}
+    else{msg='نسختان مختلفتان أو تغيّرتا معاً. تم إيقاف الاستبدال لحماية الحسابات. صدّر نسخة احتياطية من الجهاز وقارنها قبل أي إجراء.'}
+    syncReviewed={revision:cloud.revision,localDigest,remoteDigest,pull,push};
+    const differences=syncKeys.filter(k=>syncCanonical(local?.[k])!==syncCanonical(remote[k]));
+    syncSay(lines.join('\n')+'\n\n'+(differences.length?'المحتوى مختلف في: '+differences.map(k=>labels[syncKeys.indexOf(k)]).join('، ')+'\n':'')+msg+'\nالفحص لم يرفع أو يستبدل بيانات المحل.');
+    syncButtons(pull,push);
+  }catch(e){syncSay(e.message+'\nلم تُستبدل بيانات المحل.')}
+  finally{syncBusy=false}
+}
+async function compareCloudReadOnly(){return syncCheck()}
+function syncSaveLocalBackup(raw){
+  const key=KEY+'_pre_sync_backup';
+  localStorage.setItem(key,JSON.stringify({at:new Date().toISOString(),data:raw}));
+  if(!localStorage.getItem(key))throw Error('تعذر النسخ الاحتياطي المحلي');
+}
+async function syncPull(){
+  if(!syncAdmin()||syncBusy||!syncReviewed?.pull)return;
+  syncBusy=true;syncButtons();
+  try{
+    if(editingSaleId!==null||saleItems.length)throw Error('أغلق أو احفظ الفاتورة التي تعمل عليها قبل التنزيل.');
+    const raw=syncLocal(),r=syncReviewed;
+    if(await syncDigest(raw)!==r.localDigest)throw Error('تغير الجهاز بعد الفحص. افحص من جديد.');
+    const latest=await syncRequest('GET');
+    if(latest.revision!==r.revision||!syncValid(latest.data)||await syncDigest(latest.data)!==r.remoteDigest)throw Error('تغيرت السحابة أو تعذر التحقق. افحص من جديد.');
+    if(!confirm('تنزيل بيانات السحابة واستبدال نسخة هذا الجهاز؟ سيتم حفظ نسخة محلية قبل الاستبدال. تأكد من عدم وجود فاتورة قيد التعديل.'))return;
+    if(await syncDigest(syncLocal())!==r.localDigest)throw Error('تغير الجهاز بعد الفحص.');
+    syncSaveLocalBackup(raw);
+    localStorage.setItem(KEY,JSON.stringify(latest.data));
+    localStorage.setItem(syncMetaKey,JSON.stringify({revision:latest.revision,localDigest:r.remoteDigest,remoteDigest:r.remoteDigest}));
+    d=load();render();
+    syncSay('تم تنزيل '+latest.data.products.length+' منتج و'+latest.data.sales.length+' فاتورة. افحص من جديد للتأكد من التطابق.');
+  }catch(e){syncSay(e.message)}
+  finally{syncReviewed=null;syncBusy=false}
+}
+async function syncPush(){
+  if(!syncAdmin()||syncBusy||!syncReviewed?.push)return;
+  syncBusy=true;syncButtons();
+  try{
+    const raw=syncLocal(),r=syncReviewed;
+    if(!syncValid(raw)||await syncDigest(raw)!==r.localDigest)throw Error('تغير الجهاز بعد الفحص أو البيانات غير مكتملة. افحص من جديد.');
+    if(!confirm('رفع '+raw.products.length+' منتج و'+raw.sales.length+' فاتورة إلى السحابة؟ لن يُستبدل إصدار تغير بعد الفحص.'))return;
+    if(await syncDigest(syncLocal())!==r.localDigest)throw Error('تغير الجهاز بعد الفحص.');
+    const saved=await syncRequest('POST',{data:raw,revision:r.revision});
+    if(saved.ok!==true)throw Error('تعذر التحقق من الحفظ. افحص السحابة؛ لا تكرر الرفع عشوائياً.');
+    const verified=await syncRequest('GET');
+    if(verified.revision!==saved.revision||!syncValid(verified.data)||await syncDigest(verified.data)!==r.localDigest)throw Error('تعذر إثبات التطابق بعد الحفظ؛ افحص السحابة مجدداً.');
+    localStorage.setItem(syncMetaKey,JSON.stringify({revision:verified.revision,localDigest:r.localDigest,remoteDigest:r.localDigest}));
+    syncSay('تم الحفظ والتحقق من تطابق النسخة المرفوعة مع السحابة. افحص الجهاز الآخر قبل تنزيل البيانات.');
+  }catch(e){syncSay(e.message)}
+  finally{syncReviewed=null;syncBusy=false}
 }
 function save(){localStorage.setItem(KEY,JSON.stringify(d));try{const bk=JSON.parse(localStorage.getItem(KEY+'_snapshots')||'[]');bk.unshift({at:new Date().toISOString(),data:d});localStorage.setItem(KEY+'_snapshots',JSON.stringify(bk.slice(0,10)))}catch{}render()}
  async function uploadStoreOnce(){if(!confirm('رفع بيانات المحل إلى السحابة؟'))return;const x=JSON.parse(localStorage.getItem(KEY)||'{}');if(!Array.isArray(x.products)||!Array.isArray(x.sales)||!x.products.length||!x.sales.length){alert('تم إيقاف الرفع: البيانات غير مكتملة');return;}alert('البيانات المحلية جاهزة: '+x.products.length+' منتج و'+x.sales.length+' فاتورة. لم يتم إرسالها بعد.');}
     async function checkCloudBeforeUpload(){try{const r=await fetch('https://ali-cosmetics-production.up.railway.app/api/data',{headers:{'X-Sync-Secret':prompt('أدخل رمز المزامنة')||''},cache:'no-store'});alert('نتيجة فحص السحابة: '+r.status+(r.status===200?' — الاتصال ناجح':' — لم يتم السماح بالوصول'));}catch(e){alert('تعذر الاتصال بالسحابة: '+e.message)}}
-   async function sendStoreToCloud(){const secret=prompt('أدخل رمز المزامنة');if(!secret)return;const x=JSON.parse(localStorage.getItem(KEY)||'{}');if(!Array.isArray(x.products)||!Array.isArray(x.sales)||x.products.length!==66||x.sales.length!==62){alert('توقف: أعداد بيانات المحل غير مطابقة. لم يتم الرفع.');return;}if(!confirm('تأكيد رفع 66 منتج و62 فاتورة إلى قاعدة البيانات؟'))return;try{const r=await fetch('https://ali-cosmetics-production.up.railway.app/api/data',{method:'POST',headers:{'Content-Type':'application/json','X-Sync-Secret':secret},body:JSON.stringify(x)});const result=await r.text();if(!r.ok)throw new Error('HTTP '+r.status+': '+result);alert('تم قبول الرفع من السيرفر. افتح Railway للتأكد من الحفظ.');}catch(e){alert('فشل الرفع: '+e.message);}}
+    async function sendStoreToCloud(){return syncCheck()}
     function addExpense(){
 
   const name=$('expenseName').value.trim();
@@ -2527,7 +2600,7 @@ function renderSupplierReport(){if(!$('supplierPaymentBody'))return;const rows=s
     
     
     function clearTestSupplierPayments(){if(!confirm('حذف دفعات الاختبار فقط؟'))return;d.supplierPayments=d.supplierPayments.filter(x=>!String(x.name||'').toUpperCase().startsWith('TEST'));save();renderSupplierReport();alert('تم حذف دفعات الاختبار')}
-    function resetAllBusinessData(){if(!confirm('تحذير: سيتم حذف جميع الفواتير والمنتجات والمخزون والحسابات والدفعات والمصاريف نهائياً. هل أنت متأكد؟'))return;if(!confirm('تأكيد أخير: هل تريد فعلاً تصفير جميع بيانات العمل والبدء من جديد؟'))return;d.products=[];d.sales=[];d.payments=[];d.supplierDebts=[];d.supplierPayments=[];d.purchases=[];d.expenses=[];d.nextInvoice=1001;save();render();alert('تم تصفير جميع بيانات العمل بنجاح');}
+    function resetAllBusinessData(){if(!confirm('تحذير: سيتم حذف جميع الفواتير والمنتجات والمخزون والحسابات والدفعات والمصاريف نهائياً. هل أنت متأكد؟'))return;if(!confirm('تأكيد أخير: هل تريد فعلاً تصفير جميع بيانات العمل والبدء من جديد؟'))return;localStorage.removeItem(syncMetaKey);d.products=[];d.sales=[];d.payments=[];d.supplierDebts=[];d.supplierPayments=[];d.purchases=[];d.expenses=[];d.nextInvoice=1001;save();render();alert('تم تصفير جميع بيانات العمل بنجاح');}
 function clearSupplierRange(){$('supplierFrom').value='';$('supplierTo').value='';renderSupplierReport()}
 function esc(s){return String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[m]))}
 function num(n){return Number(n||0).toLocaleString('en-AU',{maximumFractionDigits:2})}
@@ -2615,8 +2688,8 @@ $('rSalesProfit').textContent=num(salesProfit)+' IQD';$('rExpenses').textContent
 
 }
 function exportData(){if(!hasPerm('reports')){alert('ليس لديك صلاحية للنسخ الاحتياطي والتقارير');return}const blob=new Blob([JSON.stringify({app:'Store Management System',exportedAt:new Date().toISOString(),data:d},null,2)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`store-backup-${ymd(new Date())}.json`;a.click();URL.revokeObjectURL(a.href)}
-function restoreLatestSnapshot(){if(currentRole!=='admin'){alert('استرجاع الحفظ التلقائي متاح للمدير فقط');return}try{const bk=JSON.parse(localStorage.getItem(KEY+'_snapshots')||'[]');if(!bk.length){alert('لا توجد نسخة تلقائية محفوظة بعد');return}const latest=bk[0];if(!latest||!latest.data){alert('الحفظ التلقائي غير صالح');return}if(confirm(`استرجاع آخر حفظ تلقائي من ${fmtDate(new Date(latest.at))}؟`)){localStorage.setItem(KEY,JSON.stringify(latest.data));d=load();render();alert('تم استرجاع آخر حفظ تلقائي')}}catch{alert('تعذر استرجاع الحفظ التلقائي')}}
-function importData(e){if(currentRole!=='admin'){alert('استرجاع النسخة الاحتياطية متاح للمدير فقط');e.target.value='';return}const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const x=JSON.parse(r.result),z=x.data||x;if(!Array.isArray(z.products)||!Array.isArray(z.sales))throw 0;if(confirm('استبدال البيانات الحالية؟')){localStorage.setItem(KEY,JSON.stringify(z));d=load();render();alert('تم الاسترجاع')}}catch{alert('الملف غير صالح')}e.target.value=''};r.readAsText(f)}
+function restoreLatestSnapshot(){if(currentRole!=='admin'){alert('استرجاع الحفظ التلقائي متاح للمدير فقط');return}try{const bk=JSON.parse(localStorage.getItem(KEY+'_snapshots')||'[]');if(!bk.length){alert('لا توجد نسخة تلقائية محفوظة بعد');return}const latest=bk[0];if(!latest||!latest.data){alert('الحفظ التلقائي غير صالح');return}if(confirm(`استرجاع آخر حفظ تلقائي من ${fmtDate(new Date(latest.at))}؟`)){localStorage.removeItem(syncMetaKey);localStorage.setItem(KEY,JSON.stringify(latest.data));d=load();render();alert('تم استرجاع آخر حفظ تلقائي')}}catch{alert('تعذر استرجاع الحفظ التلقائي')}}
+function importData(e){if(currentRole!=='admin'){alert('استرجاع النسخة الاحتياطية متاح للمدير فقط');e.target.value='';return}const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const x=JSON.parse(r.result),z=x.data||x;if(!Array.isArray(z.products)||!Array.isArray(z.sales))throw 0;if(confirm('استبدال البيانات الحالية؟')){localStorage.removeItem(syncMetaKey);localStorage.setItem(KEY,JSON.stringify(z));d=load();render();alert('تم الاسترجاع')}}catch{alert('الملف غير صالح')}e.target.value=''};r.readAsText(f)}
 function renderSales(){
 
   const q=($('salesSearch')?.value||'').trim().toLowerCase(),
