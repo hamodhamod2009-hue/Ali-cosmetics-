@@ -68,7 +68,65 @@ if (url.pathname === '/api/data' && req.method === 'POST') { if (!process.env.SY
   }
 
 }
-  let pathname;
+if (url.pathname === '/api/sync' && req.method === 'POST') {
+
+  if (!process.env.SYNC_SECRET || req.headers['x-sync-secret'] !== process.env.SYNC_SECRET) return send(res, 403, 'Forbidden');
+
+  try {
+
+    const {data, revision} = await readJson(req);
+
+    const keys = ['products','sales','purchases','payments','supplierDebts','supplierPayments','expenses','users'];
+
+    if (!data || !keys.every(k => Array.isArray(data[k])) || !data.products.length || !data.sales.length || typeof revision !== 'string') return send(res, 400, 'Invalid data');
+
+    await pool.query("CREATE TABLE IF NOT EXISTS app_data_history (id BIGSERIAL PRIMARY KEY, saved_at TIMESTAMPTZ DEFAULT NOW(), data JSONB NOT NULL)");
+
+    const client = await pool.connect();
+
+    try {
+
+      await client.query('BEGIN');
+
+      const old = await client.query("SELECT data, md5(data::text) AS revision FROM app_data WHERE id=1 FOR UPDATE");
+
+      if (!old.rows.length || old.rows[0].revision !== revision) {
+
+        await client.query('ROLLBACK');
+
+        return send(res, 409, 'Revision conflict');
+
+      }
+
+      await client.query('INSERT INTO app_data_history(data) VALUES ($1::jsonb)', [JSON.stringify(old.rows[0].data)]);
+
+      const result = await client.query("UPDATE app_data SET data=$1::jsonb WHERE id=1 RETURNING md5(data::text) AS revision", [JSON.stringify(data)]);
+
+      await client.query('COMMIT');
+
+      return send(res, 200, JSON.stringify({ok:true,revision:result.rows[0].revision}), 'application/json; charset=utf-8');
+
+    } catch(e) {
+
+      await client.query('ROLLBACK');
+
+      throw e;
+
+    } finally {
+
+      client.release();
+
+    }
+
+  } catch(e) {
+
+    return send(res, 500, 'Sync write failed');
+
+  }
+
+}
+
+let pathname;
   try { pathname = decodeURIComponent(url.pathname); }
   catch { return send(res, 400, 'Bad request'); }
 
